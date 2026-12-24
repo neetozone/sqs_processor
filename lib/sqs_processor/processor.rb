@@ -117,9 +117,9 @@ module SQSProcessor
       logger.info "Processing message: #{message.message_id}"
 
       begin
-        # Parse message body
+        # Parse message body; never log it, it can carry secrets and PII
         body = JSON.parse(message.body)
-        logger.info "Message body: #{body}"
+        logger.info "Message received: #{message_metadata(message, body)}"
 
         # Call the hook method that should be implemented by the host application
         result = handle_message(body)
@@ -132,14 +132,40 @@ module SQSProcessor
           logger.warn "Message processing returned false, keeping message in queue: #{message.message_id}"
         end
       rescue JSON::ParserError => e
-        logger.error "Failed to parse message body as JSON: #{e.message}"
-        logger.error "Raw message body: #{message.body}"
+        # The parser error message quotes the body, so log only its class
+        logger.error "Failed to parse message body as JSON (#{e.class}): #{message_metadata(message)}"
         # Keep message in queue for manual inspection
       rescue StandardError => e
         logger.error "Error processing message #{message.message_id}: #{e.message}"
         logger.error e.backtrace.join("\n")
         # Keep message in queue for retry
       end
+    end
+
+    EVENT_TYPE_KEYS = %w[event_type event type action].freeze
+    SAFE_EVENT_TYPE = /\A[\w.:-]{1,64}\z/.freeze
+
+    # Safe metadata only: id, queue, event type and body size
+    def message_metadata(message, body = nil)
+      metadata = {
+        message_id: message.message_id,
+        queue: queue_name,
+        body_bytes: message.body.to_s.bytesize
+      }
+      event_type = extract_event_type(body)
+      metadata[:event_type] = event_type if event_type
+      metadata.map { |key, value| "#{key}=#{value}" }.join(' ')
+    end
+
+    def queue_name
+      @queue_url.to_s.split('/').last
+    end
+
+    def extract_event_type(body)
+      return unless body.is_a?(Hash)
+
+      value = EVENT_TYPE_KEYS.map { |key| body[key] }.find { |v| v.is_a?(String) }
+      value if value&.match?(SAFE_EVENT_TYPE)
     end
 
     # Hook method that should be implemented by the host application
