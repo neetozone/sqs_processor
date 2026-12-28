@@ -44,6 +44,26 @@ RSpec.describe SQSProcessor::Processor do
     expect(log.string).to include('message_id=msg-2')
   end
 
+  it 'does not log handler error messages that quote the body' do
+    failing_class = Class.new(described_class) do
+      def handle_message(body)
+        raise KeyError, "key not found in #{body.inspect}"
+      end
+    end
+    failing = failing_class.new(
+      queue_url: 'https://sqs.us-east-1.amazonaws.com/123456789012/data-sync-queue',
+      aws_access_key_id: 'test',
+      aws_secret_access_key: 'test',
+      logger: Logger.new(log)
+    )
+    body = { 'api_key' => secret }.to_json
+    failing.process_single_message(message_class.new(message_id: 'msg-4', body: body, receipt_handle: 'rh'))
+
+    expect(log.string).not_to include(secret)
+    expect(log.string).to include('Error processing message (KeyError)')
+    expect(log.string).to include('message_id=msg-4')
+  end
+
   it 'skips event types that do not look like identifiers' do
     body = { 'type' => "user #{secret} with spaces" }.to_json
     processor.process_single_message(message_class.new(message_id: 'msg-3', body: body, receipt_handle: 'rh'))

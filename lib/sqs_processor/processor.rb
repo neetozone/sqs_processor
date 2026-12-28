@@ -136,8 +136,9 @@ module SQSProcessor
         logger.error "Failed to parse message body as JSON (#{e.class}): #{message_metadata(message)}"
         # Keep message in queue for manual inspection
       rescue StandardError => e
-        logger.error "Error processing message #{message.message_id}: #{e.message}"
-        logger.error e.backtrace.join("\n")
+        # Handler errors can quote the body, so log only the error class
+        logger.error "Error processing message (#{e.class}): #{message_metadata(message)}"
+        logger.error e.backtrace.join("\n") if e.backtrace
         # Keep message in queue for retry
       end
     end
